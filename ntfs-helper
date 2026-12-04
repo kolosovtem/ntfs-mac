@@ -1,0 +1,258 @@
+#!/bin/bash
+# NTFS для Mac - служебный помощник. Работает от имени root.
+# Ставится в /Library/Application Support/ntfs-mac/ntfs-helper (владелец root, права 755).
+#
+# Команды:
+#   mount   diskXsY  - включить запись (снять системное монтирование только для чтения и подключить через ntfs-3g)
+#   unmount diskXsY  - выключить запись и вернуть системное подключение только для чтения
+#   eject   diskXsY  - отключить все тома этого диска и извлечь его
+#   cleanup          - убрать записи о томах, которые уже отключены
+#   sudoers-on       - не спрашивать пароль (правило только для этого помощника)
+#   sudoers-off      - снова спрашивать пароль
+#   version
+#
+# Ответ всегда одной строкой в stdout:
+#   OK <путь>            - готово
+#   ERR <код> <текст>    - ошибка (код ntfs-3g или свой)
+# Код выхода 0, если команда разобрана; 2 - если аргументы неверные.
+
+set -u
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export LANG=C LC_ALL=C
+umask 022
+
+VERSION="1.0"
+BASE="/Library/Application Support/ntfs-mac"
+NTFS3G="$BASE/bin/ntfs-3g"
+STATE="/var/run/ntfs-mac"
+LOG="/Library/Logs/ntfs-mac.log"
+SUDOERS="/etc/sudoers.d/ntfs-mac"
+
+log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true; }
+ok()  { echo "OK ${1:-}"; log "OK $CMD ${DEV:-} ${1:-}"; exit 0; }
+err() { echo "ERR $1 ${2:-}"; log "ERR $CMD ${DEV:-} $1 ${2:-}"; exit 0; }
+bad() { echo "ERR 2 $1"; exit 2; }
+
+[ "$(id -u)" = "0" ] || bad "нужны права администратора"
+
+CMD="${1:-}"
+DEV="${2:-}"
+
+check_dev() {
+  [[ "$DEV" =~ ^disk[0-9]+(s[0-9]+)?$ ]] || bad "неверное имя диска"
+  [ -b "/dev/$DEV" ] || err 30 "диск не найден, возможно его вынули"
+}
+
+# Значение ключа из diskutil info -plist (пусто, если нет)
+dinfo() {
+  local f="$1" key="$2"
+  plutil -extract "$key" raw -o - "$f" 2>/dev/null || true
+}
+
+# Есть ли в загрузочном секторе подпись NTFS
+is_ntfs() {
+  local sig
+  sig="$(dd if="/dev/$DEV" bs=512 count=1 2>/dev/null | dd bs=1 skip=3 count=8 2>/dev/null)"
+  [ "$sig" = "NTFS    " ]
+}
+
+# Смонтирован ли каталог (точное совпадение пути)
+is_mounted_at() {
+  mount | grep -F " on $1 (" >/dev/null 2>&1
+}
+
+pid_alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+
+state_file() { echo "$STATE/$1"; }
+
+read_state() { # заполняет S_MP S_PID S_NAME
+  S_MP=""; S_PID=""; S_NAME=""
+  local f; f="$(state_file "$1")"
+  [ -f "$f" ] || return 1
+  S_MP="$(sed -n 1p "$f")"; S_PID="$(sed -n 2p "$f")"; S_NAME="$(sed -n 3p "$f")"
+  [[ "$S_PID" =~ ^[0-9]+$ ]] || S_PID=""
+  return 0
+}
+
+# Имя тома -> безопасное имя папки в /Volumes
+safe_name() {
+  local n="$1"
+  n="$(printf '%s' "$n" | tr -d '\000-\037' | tr '/:' '__')"
+  n="${n#.}"
+  [ -n "$n" ] || n="NTFS"
+  printf '%s' "${n:0:60}"
+}
+
+free_mountpoint() {
+  local base="/Volumes/$1" mp i=2
+  mp="$base"
+  while [ -e "$mp" ]; do
+    # пустую незанятую папку можно переиспользовать
+    if [ -d "$mp" ] && ! is_mounted_at "$mp" && [ -z "$(ls -A "$mp" 2>/dev/null)" ]; then
+      break
+    fi
+    mp="$base $i"; i=$((i+1))
+    [ $i -gt 50 ] && return 1
+  done
+  printf '%s' "$mp"
+}
+
+console_ids() {
+  CU="$(stat -f %u /dev/console 2>/dev/null || echo 501)"
+  CG="$(stat -f %g /dev/console 2>/dev/null || echo 20)"
+  [ "$CU" = "0" ] && CU=501
+  [ "$CG" = "0" ] && CG=20
+}
+
+# Отключить наш том и дождаться, пока ntfs-3g допишет данные
+do_unmount() {
+  local d="$1"
+  read_state "$d" || return 0
+  if [ -n "$S_MP" ] && is_mounted_at "$S_MP"; then
+    if ! umount "$S_MP" 2>/tmp/ntfs-mac-umount.$$; then
+      local e; e="$(head -c 200 /tmp/ntfs-mac-umount.$$ 2>/dev/null)"; rm -f /tmp/ntfs-mac-umount.$$
+      if printf '%s' "$e" | grep -qi "busy"; then
+        err 40 "диск занят: закройте файлы и окна с этого диска"
+      fi
+      diskutil unmount "$S_MP" >/dev/null 2>&1 || err 41 "не удалось отключить: $e"
+    fi
+    rm -f /tmp/ntfs-mac-umount.$$
+  fi
+  # ntfs-3g сохраняет данные при выходе - ждём его завершения
+  local i=0
+  while pid_alive "$S_PID" && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+  if pid_alive "$S_PID"; then
+    kill -TERM "$S_PID" 2>/dev/null
+    i=0; while pid_alive "$S_PID" && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done
+    pid_alive "$S_PID" && err 42 "драйвер не завершился, не вынимайте диск и попробуйте ещё раз"
+  fi
+  [ -n "$S_MP" ] && [ -d "$S_MP" ] && ! is_mounted_at "$S_MP" && rmdir "$S_MP" 2>/dev/null
+  rm -f "$(state_file "$d")"
+  sync
+  return 0
+}
+
+case "$CMD" in
+  version)
+    echo "OK $VERSION"; exit 0 ;;
+
+  mount)
+    check_dev
+    mkdir -p "$STATE"; chmod 755 "$STATE"
+    [ -x "$NTFS3G" ] || err 50 "не найден ntfs-3g, переустановите приложение"
+    [ -e /usr/local/lib/libfuse-t.dylib ] || err 51 "не найден fuse-t, переустановите приложение"
+
+    if read_state "$DEV" && [ -n "$S_MP" ] && is_mounted_at "$S_MP" && pid_alive "$S_PID"; then
+      ok "$S_MP"
+    fi
+    rm -f "$(state_file "$DEV")"
+
+    TMPI="$(mktemp /tmp/ntfs-mac-info.XXXXXX)"
+    diskutil info -plist "/dev/$DEV" > "$TMPI" 2>/dev/null || { rm -f "$TMPI"; err 30 "диск не найден"; }
+    NAME="$(dinfo "$TMPI" VolumeName)"
+    CURMP="$(dinfo "$TMPI" MountPoint)"
+    rm -f "$TMPI"
+
+    if [ -n "$CURMP" ]; then
+      diskutil unmount "/dev/$DEV" >/dev/null 2>&1 || err 16 "macOS не отпускает диск: закройте файлы с него и повторите"
+    fi
+
+    # подпись NTFS читаем после отключения: пока том подключён, macOS не даёт читать устройство
+    if ! is_ntfs; then
+      [ -n "$CURMP" ] && diskutil mount "/dev/$DEV" >/dev/null 2>&1
+      err 12 "это не NTFS (или диск зашифрован BitLocker)"
+    fi
+
+    NAME="$(safe_name "$NAME")"
+    MP="$(free_mountpoint "$NAME")" || err 31 "не удалось выбрать папку для подключения"
+    mkdir -p "$MP" || err 31 "не удалось создать $MP"
+    console_ids
+    VOL="$(printf '%s' "$NAME" | tr ',' '_')"
+    OUT="$(mktemp /tmp/ntfs-mac-out.XXXXXX)"
+    "$NTFS3G" "/dev/$DEV" "$MP" -o "local,allow_other,auto_xattr,windows_names,hide_dot_files,uid=$CU,gid=$CG,volname=$VOL" >"$OUT" 2>&1
+    RC=$?
+    MSG="$(tr '\n' ' ' < "$OUT" | head -c 300)"
+    rm -f "$OUT"
+    log "ntfs-3g rc=$RC $MSG"
+
+    if [ $RC -ne 0 ]; then
+      rmdir "$MP" 2>/dev/null
+      # вернуть как было - только чтение
+      diskutil mount "/dev/$DEV" >/dev/null 2>&1
+      err "$RC" "$MSG"
+    fi
+
+    # дождаться появления тома
+    i=0; while ! is_mounted_at "$MP" && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+    PID="$(pgrep -f -- "ntfs-3g /dev/$DEV " | head -1)"
+    if ! is_mounted_at "$MP"; then
+      [ -n "$PID" ] && kill -TERM "$PID" 2>/dev/null
+      sleep 1
+      rmdir "$MP" 2>/dev/null
+      diskutil mount "/dev/$DEV" >/dev/null 2>&1
+      err 21 "fuse-t не подключил том. $MSG"
+    fi
+    printf '%s\n%s\n%s\n' "$MP" "$PID" "$NAME" > "$(state_file "$DEV")"
+    chmod 644 "$(state_file "$DEV")"
+
+    if printf '%s' "$MSG" | grep -qi "read-only"; then
+      err 60 "диск защищён от записи (переключатель на карте или флешке), подключён только для чтения"
+    fi
+    ok "$MP"
+    ;;
+
+  unmount)
+    [[ "$DEV" =~ ^disk[0-9]+(s[0-9]+)?$ ]] || bad "неверное имя диска"
+    do_unmount "$DEV"
+    # вернуть системное подключение только для чтения, если диск на месте
+    [ -b "/dev/$DEV" ] && diskutil mount "/dev/$DEV" >/dev/null 2>&1
+    ok ""
+    ;;
+
+  eject)
+    [[ "$DEV" =~ ^disk[0-9]+(s[0-9]+)?$ ]] || bad "неверное имя диска"
+    WHOLE="$(printf '%s' "$DEV" | sed -E 's/^(disk[0-9]+).*/\1/')"
+    if [ -d "$STATE" ]; then
+      for f in "$STATE"/"$WHOLE" "$STATE"/"$WHOLE"s*; do
+        [ -f "$f" ] || continue
+        do_unmount "$(basename "$f")"
+      done
+    fi
+    [ -b "/dev/$WHOLE" ] || ok ""
+    if diskutil eject "$WHOLE" >/dev/null 2>&1; then ok ""; fi
+    err 43 "не удалось извлечь: закройте файлы с этого диска и повторите"
+    ;;
+
+  cleanup)
+    if [ -d "$STATE" ]; then
+      for f in "$STATE"/disk*; do
+        [ -f "$f" ] || continue
+        d="$(basename "$f")"
+        read_state "$d"
+        if ! is_mounted_at "$S_MP" && ! pid_alive "$S_PID"; then
+          [ -n "$S_MP" ] && [ -d "$S_MP" ] && rmdir "$S_MP" 2>/dev/null
+          rm -f "$f"
+        fi
+      done
+    fi
+    ok ""
+    ;;
+
+  sudoers-on)
+    T="$(mktemp /tmp/ntfs-mac-sudoers.XXXXXX)"
+    printf '%s\n' '# NTFS для Mac: включать запись без пароля. Удалить: sudo rm /etc/sudoers.d/ntfs-mac' \
+      '%admin ALL=(root) NOPASSWD: /Library/Application\ Support/ntfs-mac/ntfs-helper' > "$T"
+    if visudo -cf "$T" >/dev/null 2>&1; then
+      mkdir -p /etc/sudoers.d
+      install -m 440 -o root -g wheel "$T" "$SUDOERS"
+      rm -f "$T"; ok ""
+    fi
+    rm -f "$T"; err 70 "не удалось проверить правило sudo"
+    ;;
+
+  sudoers-off)
+    rm -f "$SUDOERS"; ok "" ;;
+
+  *)
+    bad "неизвестная команда" ;;
+esac
