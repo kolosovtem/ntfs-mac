@@ -17,6 +17,26 @@ let kThanksURL = "https://t.me/dobroeagency"
 let kDevURL = "https://produmano.kg/"
 let kRepoURL = "https://github.com/kolosovtem/ntfs-mac"
 
+// MARK: - Язык (RU / EN)
+
+enum Lang {
+    /// "auto" (как в системе), "ru" или "en"
+    static var setting: String {
+        get { UserDefaults.standard.string(forKey: "lang") ?? "auto" }
+        set { UserDefaults.standard.set(newValue, forKey: "lang") }
+    }
+    static var isRu: Bool {
+        switch setting {
+        case "ru": return true
+        case "en": return false
+        default: return (Locale.preferredLanguages.first ?? "en").lowercased().hasPrefix("ru")
+        }
+    }
+}
+
+/// Строка на текущем языке
+func L(_ ru: String, _ en: String) -> String { Lang.isRu ? ru : en }
+
 // MARK: - Модель тома
 
 struct NTFSVolume {
@@ -62,14 +82,14 @@ enum Helper {
         // 2. Обычный запрос пароля администратора
         let cmd = ([kHelper] + args).map(shellQuote).joined(separator: " ")
         let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "do shell script \"\(escaped)\" with prompt \"NTFS для Mac просит пароль, чтобы включить запись на диск.\" with administrator privileges"
+        let script = "do shell script \"\(escaped)\" with prompt \"\(L("NTFS для Mac просит пароль, чтобы включить запись на диск.", "NTFS for Mac needs your password to enable writing to the disk."))\" with administrator privileges"
         let r = exec("/usr/bin/osascript", ["-e", script])
         if r.status != 0 {
             if r.err.contains("-128") || r.err.lowercased().contains("cancel") {
-                return HelperResult(ok: false, code: -128, text: "Отменено", cancelled: true)
+                return HelperResult(ok: false, code: -128, text: L("Отменено", "Cancelled"), cancelled: true)
             }
             if r.out.hasPrefix("OK") || r.out.hasPrefix("ERR") { return parse(r.out, status: r.status) }
-            return HelperResult(ok: false, code: 1, text: r.err.isEmpty ? "Не удалось выполнить команду" : r.err, cancelled: false)
+            return HelperResult(ok: false, code: 1, text: r.err.isEmpty ? L("Не удалось выполнить команду", "Could not run the command") : r.err, cancelled: false)
         }
         return parse(r.out, status: r.status)
     }
@@ -115,27 +135,47 @@ enum Helper {
     static func explain(_ r: HelperResult) -> String {
         switch r.code {
         case 14:
-            return "Windows на этом диске не завершила работу до конца: спящий режим или включён «Быстрый запуск».\n\nЧтобы не повредить файлы, запись не включена. Подключите диск к компьютеру с Windows и выключите его через «Завершение работы» с зажатой клавишей Shift. Совсем надёжно: в Windows выключить «Быстрый запуск» (Панель управления → Электропитание → Действия кнопок питания).\n\nЧитать файлы с диска можно и сейчас."
+            return L("Windows на этом диске не завершила работу до конца: спящий режим или включён «Быстрый запуск».\n\nЧтобы не повредить файлы, запись не включена. Подключите диск к компьютеру с Windows и выключите его через «Завершение работы» с зажатой клавишей Shift. Совсем надёжно: в Windows выключить «Быстрый запуск» (Панель управления → Электропитание → Действия кнопок питания).\n\nЧитать файлы с диска можно и сейчас.",
+                     "Windows did not shut down completely on this disk: it is hibernated or «Fast Startup» is on.\n\nTo protect your files, writing was not enabled. Connect the disk to the Windows PC and shut it down with «Shut down» while holding Shift. The reliable fix: turn off «Fast Startup» in Windows (Control Panel → Power Options → Choose what the power buttons do).\n\nYou can still read files from the disk.")
         case 15:
-            return "Диск не был безопасно извлечён в Windows. Подключите его к Windows, откройте и безопасно извлеките, затем повторите."
+            return L("Диск не был безопасно извлечён в Windows. Подключите его к Windows, откройте и безопасно извлеките, затем повторите.",
+                     "The disk was not safely ejected in Windows. Connect it to Windows, open it, eject it safely and try again.")
         case 16, 40:
-            return "Диск сейчас занят. Закройте файлы и окна Finder с этого диска и повторите."
+            return L("Диск сейчас занят. Закройте файлы и окна Finder с этого диска и повторите.",
+                     "The disk is busy. Close files and Finder windows from this disk and try again.")
         case 12:
-            return "На этом томе не NTFS, или он зашифрован BitLocker. Такие диски приложение не трогает."
+            return L("На этом томе не NTFS, или он зашифрован BitLocker. Такие диски приложение не трогает.",
+                     "This volume is not NTFS or is encrypted with BitLocker. The app does not touch such disks.")
         case 13:
-            return "Файловая система диска повреждена. Проверьте его в Windows: правый клик по диску → Свойства → Сервис → Проверить. Запись не включена, чтобы не сделать хуже."
+            return L("Файловая система диска повреждена. Проверьте его в Windows: правый клик по диску → Свойства → Сервис → Проверить. Запись не включена, чтобы не сделать хуже.",
+                     "The file system is damaged. Check the disk in Windows: right-click the disk → Properties → Tools → Check. Writing was not enabled to avoid making it worse.")
         case 17:
-            return "Это часть RAID-массива Windows, такие диски не поддерживаются."
+            return L("Это часть RAID-массива Windows, такие диски не поддерживаются.",
+                     "This is part of a Windows RAID array, which is not supported.")
         case 21:
-            return "Не удалось подключить том через fuse-t.\n\(r.text)\n\nПопробуйте переустановить приложение командой из README."
+            return L("Не удалось подключить том через fuse-t.\n\(r.text)\n\nПопробуйте переустановить приложение командой из README.",
+                     "Could not mount the volume with fuse-t.\n\(r.text)\n\nTry reinstalling the app with the command from the README.")
         case 30:
-            return "Диск не найден. Возможно, его уже вынули."
+            return L("Диск не найден. Возможно, его уже вынули.", "Disk not found. It may have been removed.")
+        case 31:
+            return L("Не удалось создать папку для подключения в /Volumes.", "Could not create a mount folder in /Volumes.")
+        case 41, 42:
+            return L("Не удалось отключить диск. Не вынимайте его и попробуйте ещё раз.",
+                     "Could not unmount the disk. Do not remove it and try again.")
+        case 43:
+            return L("Не удалось извлечь: закройте файлы с этого диска и повторите.",
+                     "Could not eject: close files from this disk and try again.")
         case 50, 51:
-            return "Не хватает компонентов (\(r.text)). Запустите установку ещё раз."
+            return L("Не хватает компонентов (ntfs-3g или fuse-t). Запустите установку ещё раз.",
+                     "Components are missing (ntfs-3g or fuse-t). Run the installer again.")
         case 60:
-            return "Диск защищён от записи переключателем на карте памяти или флешке. Сдвиньте переключатель и вставьте диск заново."
+            return L("Диск защищён от записи переключателем на карте памяти или флешке. Сдвиньте переключатель и вставьте диск заново.",
+                     "The disk is write-protected by a switch on the card or flash drive. Move the switch and insert the disk again.")
+        case 70:
+            return L("Не удалось изменить правило пароля.", "Could not change the password rule.")
         default:
-            return r.text.isEmpty ? "Ошибка \(r.code)." : "\(r.text) (код \(r.code))"
+            if Lang.isRu { return r.text.isEmpty ? "Ошибка \(r.code)." : "\(r.text) (код \(r.code))" }
+            return "Error code \(r.code)."
         }
     }
 }
@@ -288,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // том отключили в Finder: сообщаем, когда драйвер дописал данные
         for (bsd, m) in lastActive where now[bsd] == nil && !busy.contains(bsd) {
             let name = (m.mountPoint as NSString).lastPathComponent
-            notify("Диск «\(name)» отключён", "Данные сохранены. Если он больше не нужен, его можно вынимать.")
+            notify(L("Диск «\(name)» отключён", "Disk «\(name)» unmounted"), L("Данные сохранены. Если он больше не нужен, его можно вынимать.", "Data is saved. You can remove it if you no longer need it."))
         }
         lastActive = now
         updateIcon()
@@ -308,11 +348,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.lastActive = self.readActive()
                 self.updateIcon()
                 if r.ok {
-                    self.notify("Запись на «\(name)» включена", "Можно копировать файлы. Перед тем как вынуть, нажмите «Извлечь» в меню NTFS.")
+                    self.notify(L("Запись на «\(name)» включена", "Writing to «\(name)» enabled"), L("Можно копировать файлы. Перед тем как вынуть, нажмите «Извлечь» в меню NTFS.", "You can copy files now. Before removing it, click «Eject» in the NTFS menu."))
                     if !auto, !r.text.isEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: r.text)) }
                 } else if !r.cancelled {
                     if r.code == 60 { self.lastActive = self.readActive() }
-                    self.alert("Не удалось включить запись на «\(name)»", Helper.explain(r))
+                    self.alert(L("Не удалось включить запись на «\(name)»", "Could not enable writing to «\(name)»"), Helper.explain(r))
                 }
             }
         }
@@ -327,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.busy.remove(bsd)
                 self.lastActive = self.readActive()
                 self.updateIcon()
-                if !r.ok && !r.cancelled { self.alert("Не удалось выключить запись", Helper.explain(r)) }
+                if !r.ok && !r.cancelled { self.alert(L("Не удалось выключить запись", "Could not disable writing"), Helper.explain(r)) }
             }
         }
     }
@@ -346,16 +386,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let whole = bsd.range(of: #"^disk[0-9]+"#, options: .regularExpression).map { String(bsd[$0]) } ?? bsd
                 let e = Helper.exec("/usr/sbin/diskutil", ["eject", whole])
                 r = HelperResult(ok: e.status == 0, code: e.status == 0 ? 0 : 43,
-                                 text: e.status == 0 ? "" : "Не удалось извлечь: закройте файлы с этого диска и повторите", cancelled: false)
+                                 text: "", cancelled: false)
             }
             DispatchQueue.main.async {
                 self.busy.remove(bsd)
                 self.lastActive = self.readActive()
                 self.updateIcon()
                 if r.ok {
-                    self.notify("«\(name)» можно вынимать", "Все данные записаны на диск.")
+                    self.notify(L("«\(name)» можно вынимать", "«\(name)» can be removed"), L("Все данные записаны на диск.", "All data has been written to the disk."))
                 } else if !r.cancelled {
-                    self.alert("Не удалось извлечь «\(name)»", Helper.explain(r))
+                    self.alert(L("Не удалось извлечь «\(name)»", "Could not eject «\(name)»"), Helper.explain(r))
                 }
             }
         }
@@ -382,20 +422,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = nil
             button.title = "NTFS"
         }
-        button.toolTip = anyWritable ? "NTFS для Mac: запись включена" : "NTFS для Mac"
+        button.toolTip = anyWritable ? L("NTFS для Mac: запись включена", "NTFS for Mac: writing enabled") : L("NTFS для Mac", "NTFS for Mac")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let active = readActive()
 
-        let title = NSMenuItem(title: "NTFS для Mac", action: nil, keyEquivalent: "")
+        let title = NSMenuItem(title: L("NTFS для Mac", "NTFS for Mac"), action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
         menu.addItem(.separator())
 
         if !Helper.installed {
-            menu.addItem(item("⚠️ Не установлены компоненты…", #selector(componentsClicked)))
+            menu.addItem(item(L("⚠️ Не установлены компоненты…", "⚠️ Components not installed…"), #selector(componentsClicked)))
             menu.addItem(.separator())
         }
 
@@ -409,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sorted = list.values.sorted { $0.bsd.localizedStandardCompare($1.bsd) == .orderedAscending }
 
         if sorted.isEmpty {
-            let none = NSMenuItem(title: "Вставьте флешку или диск с Windows (NTFS)", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: L("Вставьте флешку или диск с Windows (NTFS)", "Insert a Windows (NTFS) flash drive or disk"), action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
@@ -424,10 +464,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
             let stText: String
             switch st {
-            case .writable: stText = "✅ Запись включена"
-            case .readOnly: stText = "🔒 Только чтение"
-            case .busy: stText = "⏳ Подождите…"
-            case .notMounted: stText = "Не подключён"
+            case .writable: stText = L("✅ Запись включена", "✅ Writing enabled")
+            case .readOnly: stText = L("🔒 Только чтение", "🔒 Read-only")
+            case .busy: stText = L("⏳ Подождите…", "⏳ Please wait…")
+            case .notMounted: stText = L("Не подключён", "Not mounted")
             }
             let s = NSMenuItem(title: stText, action: nil, keyEquivalent: "")
             s.isEnabled = false
@@ -435,42 +475,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(s)
 
             if st == .readOnly || st == .notMounted {
-                menu.addItem(item("Разрешить запись", #selector(enableClicked(_:)), v.bsd, indent: 1))
+                menu.addItem(item(L("Разрешить запись", "Enable writing"), #selector(enableClicked(_:)), v.bsd, indent: 1))
             }
             if st == .writable {
-                menu.addItem(item("Открыть в Finder", #selector(openClicked(_:)), v.bsd, indent: 1))
-                menu.addItem(item("Выключить запись", #selector(disableClicked(_:)), v.bsd, indent: 1))
+                menu.addItem(item(L("Открыть в Finder", "Open in Finder"), #selector(openClicked(_:)), v.bsd, indent: 1))
+                menu.addItem(item(L("Выключить запись", "Disable writing"), #selector(disableClicked(_:)), v.bsd, indent: 1))
             } else if st == .readOnly {
-                menu.addItem(item("Открыть в Finder", #selector(openClicked(_:)), v.bsd, indent: 1))
+                menu.addItem(item(L("Открыть в Finder", "Open in Finder"), #selector(openClicked(_:)), v.bsd, indent: 1))
             }
             if st != .busy {
-                menu.addItem(item("Извлечь", #selector(ejectClicked(_:)), v.bsd, indent: 1))
+                menu.addItem(item(L("Извлечь", "Eject"), #selector(ejectClicked(_:)), v.bsd, indent: 1))
             }
             menu.addItem(.separator())
         }
         if sorted.isEmpty { menu.addItem(.separator()) }
 
-        let a = item("Включать запись автоматически", #selector(toggleAuto))
+        let a = item(L("Включать запись автоматически", "Enable writing automatically"), #selector(toggleAuto))
         a.state = autoMode ? .on : .off
         menu.addItem(a)
 
-        let np = item("Не спрашивать пароль", #selector(toggleSudoers))
+        let np = item(L("Не спрашивать пароль", "Don't ask for password"), #selector(toggleSudoers))
         np.state = FileManager.default.fileExists(atPath: kSudoers) ? .on : .off
         menu.addItem(np)
 
-        let l = item("Запускать при входе в систему", #selector(toggleLogin))
+        let l = item(L("Запускать при входе в систему", "Open at login"), #selector(toggleLogin))
         l.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(l)
 
-        menu.addItem(item("Как это работает", #selector(showWelcomeClicked)))
-        menu.addItem(item("Проверить компоненты", #selector(componentsClicked)))
+        // Язык / Language
+        let langItem = NSMenuItem(title: L("Язык: ", "Language: ") + (Lang.setting == "auto" ? L("как в системе", "system") : (Lang.isRu ? "Русский" : "English")), action: nil, keyEquivalent: "")
+        let langMenu = NSMenu()
+        for (code, title) in [("auto", L("Как в системе", "System default")), ("ru", "Русский"), ("en", "English")] {
+            let li = item(title, #selector(setLanguage(_:)), code)
+            li.state = Lang.setting == code ? .on : .off
+            langMenu.addItem(li)
+        }
+        langItem.submenu = langMenu
+        menu.addItem(langItem)
+
+        menu.addItem(item(L("Как это работает", "How it works"), #selector(showWelcomeClicked)))
+        menu.addItem(item(L("Проверить компоненты", "Check components"), #selector(componentsClicked)))
         menu.addItem(.separator())
 
-        menu.addItem(item("Реклама: Агентство Добрых Дел - dobroe.agency", #selector(openAgency)))
-        menu.addItem(item("Сказать спасибо ❤️", #selector(openThanks)))
-        menu.addItem(item("Разработано produmano.kg", #selector(openDev)))
+        menu.addItem(item(L("Реклама: Агентство Добрых Дел - dobroe.agency", "Ad: Dobroe Agency - marketing, dobroe.agency"), #selector(openAgency)))
+        menu.addItem(item(L("Сказать спасибо ❤️", "Say thanks ❤️"), #selector(openThanks)))
+        menu.addItem(item(L("Разработано produmano.kg", "Made by produmano.kg"), #selector(openDev)))
         menu.addItem(.separator())
-        menu.addItem(item("Выход", #selector(quit), keyEquivalent: "q"))
+        menu.addItem(item(L("Выход", "Quit"), #selector(quit), keyEquivalent: "q"))
     }
 
     private func item(_ title: String, _ sel: Selector, _ obj: Any? = nil, indent: Int = 0, keyEquivalent: String = "") -> NSMenuItem {
@@ -490,13 +541,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let p = path { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
     }
 
+    @objc private func setLanguage(_ s: NSMenuItem) {
+        guard let code = s.representedObject as? String else { return }
+        Lang.setting = code
+        updateIcon()
+    }
+
     @objc private func toggleAuto() {
         autoMode.toggle()
         if autoMode {
             autoTried.removeAll()
             if !FileManager.default.fileExists(atPath: kSudoers) {
-                alert("Автоматическая запись включена",
-                      "Когда вы вставите NTFS-флешку, приложение само включит запись. Сейчас при этом будет появляться запрос пароля. Чтобы его не было, включите в меню «Не спрашивать пароль».")
+                alert(L("Автоматическая запись включена", "Automatic writing is on"),
+                      L("Когда вы вставите NTFS-флешку, приложение само включит запись. Сейчас при этом будет появляться запрос пароля. Чтобы его не было, включите в меню «Не спрашивать пароль».",
+                        "When you insert an NTFS flash drive, the app will enable writing by itself. A password prompt will appear each time. To avoid it, turn on «Don't ask for password» in the menu."))
             }
             // включить запись на уже вставленных внешних дисках
             for v in volumes.values where !v.isInternal && !isOurs(v.bsd) && v.systemMount != nil {
@@ -512,11 +570,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         queue.async {
             // здесь пароль спрашивается всегда: правило меняет только администратор
             let cmd = Helper.shellQuote(kHelper) + (on ? " sudoers-off" : " sudoers-on")
-            let script = "do shell script \"\(cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with prompt \"NTFS для Mac: изменить запрос пароля.\" with administrator privileges"
+            let script = "do shell script \"\(cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with prompt \"\(L("NTFS для Mac: изменить запрос пароля.", "NTFS for Mac: change the password setting."))\" with administrator privileges"
             let r = Helper.exec("/usr/bin/osascript", ["-e", script])
             DispatchQueue.main.async {
                 if r.status != 0 && !r.err.contains("-128") {
-                    self.alert("Не получилось", r.err)
+                    self.alert(L("Не получилось", "Something went wrong"), r.err)
                 }
             }
         }
@@ -527,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
             else { try SMAppService.mainApp.register() }
         } catch {
-            alert("Не получилось изменить автозапуск", error.localizedDescription)
+            alert(L("Не получилось изменить автозапуск", "Could not change Open at login"), error.localizedDescription)
         }
     }
 
@@ -540,10 +598,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func quit() {
         if !readActive().isEmpty {
             let a = NSAlert()
-            a.messageText = "Запись останется включённой"
-            a.informativeText = "Диски с включённой записью продолжат работать и без приложения. Перед тем как вынуть флешку, извлеките её в Finder и подождите пару секунд."
-            a.addButton(withTitle: "Выйти")
-            a.addButton(withTitle: "Отмена")
+            a.messageText = L("Запись останется включённой", "Writing will stay enabled")
+            a.informativeText = L("Диски с включённой записью продолжат работать и без приложения. Перед тем как вынуть флешку, извлеките её в Finder и подождите пару секунд.", "Disks with writing enabled keep working without the app. Before removing a flash drive, eject it in Finder and wait a couple of seconds.")
+            a.addButton(withTitle: L("Выйти", "Quit"))
+            a.addButton(withTitle: L("Отмена", "Cancel"))
             NSApp.activate(ignoringOtherApps: true)
             if a.runModal() != .alertFirstButtonReturn { return }
         }
@@ -553,8 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Окна и уведомления
 
     private func showWelcome() {
-        alert("NTFS для Mac",
-              """
+        alert(L("NTFS для Mac", "NTFS for Mac"), L("""
               Бесплатная запись на флешки и диски с Windows (NTFS).
 
               1. Вставьте флешку.
@@ -564,7 +621,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               Внутри открытые ntfs-3g и fuse-t, без драйвера ядра и без отключения защиты macOS. Если Windows на диске не завершила работу до конца, приложение не будет писать на него, чтобы не повредить файлы.
 
               Реклама: Агентство Добрых Дел - маркетинг, сайты, реклама. dobroe.agency
-              """)
+              """, """
+              Free writing to Windows (NTFS) flash drives and disks.
+
+              1. Insert the flash drive.
+              2. Click the disk icon in the menu bar → «Enable writing».
+              3. Before removing the drive, click «Eject».
+
+              Powered by open-source ntfs-3g and fuse-t, with no kernel extension and no weakening of macOS security. If Windows did not shut down completely on the disk, the app will not write to it, to protect your files.
+
+              Ad: Dobroe Agency - marketing, websites, advertising. dobroe.agency
+              """))
     }
 
     private func showComponentsAlert() {
@@ -576,16 +643,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let text = """
         \(mark(fuse)) fuse-t
         \(mark(ntfs)) ntfs-3g
-        \(mark(helper)) служебный помощник
-        \(mark(fm.fileExists(atPath: kSudoers))) запись без пароля (необязательно)
+        \(mark(helper)) \(L("служебный помощник", "helper"))
+        \(mark(fm.fileExists(atPath: kSudoers))) \(L("запись без пароля (необязательно)", "no password prompt (optional)"))
 
-        \(fuse && ntfs && helper ? "Всё на месте." : "Чтобы установить недостающее, выполните в Терминале команду установки из описания на GitHub.")
+        \(fuse && ntfs && helper ? L("Всё на месте.", "Everything is installed.") : L("Чтобы установить недостающее, выполните в Терминале команду установки из описания на GitHub.", "To install what is missing, run the install command from the GitHub page in Terminal."))
         """
         let a = NSAlert()
-        a.messageText = "Компоненты"
+        a.messageText = L("Компоненты", "Components")
         a.informativeText = text
         a.addButton(withTitle: "OK")
-        if !(fuse && ntfs && helper) { a.addButton(withTitle: "Открыть инструкцию") }
+        if !(fuse && ntfs && helper) { a.addButton(withTitle: L("Открыть инструкцию", "Open instructions")) }
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(URL(string: kRepoURL)!) }
     }

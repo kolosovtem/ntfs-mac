@@ -3,6 +3,12 @@
 # Нужны только Command Line Tools: xcode-select --install
 # Движок (fuse-t, ntfs-3g, помощник) ставит install.sh.
 set -e
+RU=0
+case "${NTFS_MAC_LANG:-}" in
+ru) RU=1 ;; en) RU=0 ;;
+*) case "$(defaults read -g AppleLanguages 2>/dev/null | sed -n 2p)" in *ru*) RU=1 ;; esac ;;
+esac
+t() { if [ "$RU" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
 cd "$(dirname "$0")"
 
 APP_NAME="NTFS для Mac"
@@ -11,11 +17,11 @@ BUILD="build"
 APP="$BUILD/$APP_NAME.app"
 
 if ! command -v swiftc >/dev/null 2>&1; then
-  echo "Нет компилятора Swift. Установите инструменты командой: xcode-select --install"
+  echo "$(t "Нет компилятора Swift. Установите инструменты командой:" "Swift compiler not found. Install the tools with:") xcode-select --install"
   exit 1
 fi
 
-echo "Компиляция..."
+echo "$(t "Компиляция..." "Compiling...")"
 rm -rf "$BUILD"; mkdir -p "$BUILD"
 FLAGS=(-O -parse-as-library -swift-version 5
        -framework AppKit -framework DiskArbitration -framework ServiceManagement -framework UserNotifications)
@@ -25,6 +31,9 @@ swiftc "${FLAGS[@]}" -target "${ARCH}-apple-macos13.0" main.swift -o "$BUILD/$BI
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BUILD/$BIN" "$APP/Contents/MacOS/$BIN"
 cp Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources/ru.lproj" "$APP/Contents/Resources/en.lproj"
+printf '"CFBundleDisplayName" = "NTFS для Mac";\n"CFBundleName" = "NTFS для Mac";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
+printf '"CFBundleDisplayName" = "NTFS for Mac";\n"CFBundleName" = "NTFS for Mac";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 
 if [ -f icon-1024.png ]; then
   ICONSET="$BUILD/AppIcon.iconset"; mkdir -p "$ICONSET"
@@ -55,4 +64,4 @@ done
 if [ "$STARTED" = 0 ]; then
   nohup "$DEST/$APP_NAME.app/Contents/MacOS/$BIN" >/dev/null 2>&1 &
 fi
-echo "Приложение: $DEST/$APP_NAME.app"
+echo "$(t "Приложение:" "App:") $DEST/$APP_NAME.app"
