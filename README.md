@@ -1,5 +1,9 @@
 # NTFS для Mac
 
+![скачиваний](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fabacus.jasoncameron.dev%2Fget%2Fkolosovtem%2Fntfs-mac&query=%24.value&label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=2ea44f&cacheSeconds=3600)
+
+<sub>Счётчик скачиваний: установщик анонимно прибавляет к нему 1, никаких данных о вас и вашем Mac не передаётся.</sub>
+
 **Русский** · [English](README.en.md)
 
 Бесплатная запись на флешки и внешние диски с Windows (NTFS) на macOS. Вставили флешку, нажали «Разрешить запись» - копируете файлы как обычно. Интерфейс на русском.

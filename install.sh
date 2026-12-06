@@ -177,6 +177,8 @@ if [ -f /etc/sudoers.d/ntfs-mac ]; then sudo "$BASE/ntfs-helper" sudoers-on >/de
 say "5/5 $(t "Собираю приложение..." "Building the app...")"
 bash "$SRC/build.sh"
 
+# Счётчик скачиваний: анонимно прибавляет 1, никаких данных не передаёт
+curl -fsS -m 5 "https://abacus.jasoncameron.dev/hit/kolosovtem/ntfs-mac" >/dev/null 2>&1 || true
 say "$(t "Готово!" "Done!")"
 echo "$(t "Значок диска появился в строке меню. Вставьте флешку NTFS и нажмите «Разрешить запись»." "The disk icon is now in the menu bar. Insert an NTFS drive and click «Enable writing».")"
 echo "$(t "Чтобы не вводить пароль каждый раз, включите в меню «Не спрашивать пароль»." "To skip the password each time, turn on «Don't ask for password» in the menu.")"
